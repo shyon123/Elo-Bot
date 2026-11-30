@@ -1,1 +1,6 @@
-Alice,Bob,0
+player1,player2,result
+Alice,Bob,1
+Bob,Carol,0
+Carol,Alice,2
+Dave,Alice,1
+Bob,Dave,2

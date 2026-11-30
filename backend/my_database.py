@@ -1,9 +1,14 @@
+import os
 import sqlite3
 
-def get_connection(db_file="elo.db"):
+DEFAULT_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "elo.db")
+
+
+def get_connection(db_file=DEFAULT_DB):
     return sqlite3.connect(db_file)
 
-def init_db(db_file="elo.db"):
+
+def init_db(db_file=DEFAULT_DB):
     with get_connection(db_file) as conn:
         c = conn.cursor()
         c.execute('''CREATE TABLE IF NOT EXISTS Players (

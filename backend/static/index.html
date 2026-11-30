@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Elo Bot</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#667085; --line:#e4e7ec; --accent:#2f6fed; --bad:#c0392b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width: 960px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { margin:0 0 4px; font-size: 26px; }
+  p.sub { margin:0 0 24px; color: var(--muted); }
+  .grid { display:grid; grid-template-columns: 1.3fr 1fr; gap: 20px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; }
+  h2 { margin:0 0 12px; font-size:16px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px; }
+  button, label.btn { font:inherit; border:1px solid var(--line); background:#fff; padding:6px 12px; border-radius:6px; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.5; cursor:default; }
+  input[type=file] { display:none; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:6px 4px; border-bottom:1px solid var(--line); }
+  th { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); font-weight:600; }
+  td input, td select { width:100%; font:inherit; padding:4px 6px; border:1px solid var(--line); border-radius:4px; }
+  td.num { text-align:right; font-variant-numeric: tabular-nums; }
+  .x { border:none; background:none; color:var(--muted); padding:2px 6px; }
+  #status { min-height: 1.5em; color: var(--muted); margin-top: 10px; }
+  #status.err { color: var(--bad); }
+  .empty { color: var(--muted); padding: 12px 0; }
+  code { background:#eef0f3; padding:1px 4px; border-radius:3px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Elo Bot</h1>
+  <p class="sub">Load matches from a CSV or a photo of a results sheet, edit them, and compute Elo ratings.
+    Each line is <code>player1, player2, result</code>, where result is 1 (player 1 wins), 2 (player 2 wins) or 0 (draw).</p>
+
+  <div class="grid">
+    <section>
+      <h2>Matches</h2>
+      <div class="row">
+        <label class="btn">Load CSV<input id="csv" type="file" accept=".csv,.txt,text/csv,text/plain"></label>
+        <label class="btn">Scan image (OCR)<input id="img" type="file" accept="image/*"></label>
+        <button id="add">Add row</button>
+        <button id="clear">Clear</button>
+      </div>
+      <table>
+        <thead><tr><th>Player 1</th><th>Player 2</th><th style="width:150px">Result</th><th style="width:32px"></th></tr></thead>
+        <tbody id="matches"></tbody>
+      </table>
+      <div class="row" style="margin-top:14px">
+        <button id="compute" class="primary">Compute ratings</button>
+      </div>
+      <div id="status"></div>
+    </section>
+
+    <section>
+      <h2>Leaderboard</h2>
+      <table>
+        <thead><tr><th style="width:40px">#</th><th>Player</th><th class="num">Elo</th></tr></thead>
+        <tbody id="board"></tbody>
+      </table>
+    </section>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const tbody = $("matches");
+
+function setStatus(msg, isErr = false) {
+  $("status").textContent = msg;
+  $("status").className = isErr ? "err" : "";
+}
+
+function addRow(p1 = "", p2 = "", result = "1") {
+  const tr = document.createElement("tr");
+  tr.innerHTML = `
+    <td><input class="p1"></td>
+    <td><input class="p2"></td>
+    <td><select class="res">
+      <option value="1">P1 wins</option><option value="2">P2 wins</option><option value="0">Draw</option>
+    </select></td>
+    <td><button class="x" title="Remove">✕</button></td>`;
+  tr.querySelector(".p1").value = p1;
+  tr.querySelector(".p2").value = p2;
+  tr.querySelector(".res").value = String(result);
+  tr.querySelector(".x").onclick = () => tr.remove();
+  tbody.appendChild(tr);
+}
+
+function rowsFromText(text) {
+  return text.split(/\r?\n/)
+    .map((l) => l.split(",").map((s) => s.trim()))
+    .filter((p) => p.length === 3 && p[0] && p[1] && ["0", "1", "2"].includes(p[2]));
+}
+
+function renderBoard(board) {
+  const b = $("board");
+  b.innerHTML = "";
+  if (!board.length) { b.innerHTML = `<tr><td colspan="3" class="empty">No ratings yet.</td></tr>`; return; }
+  board.forEach((p, i) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${i + 1}</td><td></td><td class="num">${Math.round(p.rating)}</td>`;
+    tr.children[1].textContent = p.name;
+    b.appendChild(tr);
+  });
+}
+
+async function api(path, file) {
+  const fd = new FormData();
+  fd.append("file", file);
+  const r = await fetch(path, { method: "POST", body: fd });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || `Request failed (${r.status})`);
+  return data;
+}
+
+$("csv").onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  const rows = rowsFromText(await f.text());
+  rows.forEach((r) => addRow(...r));
+  setStatus(`Loaded ${rows.length} match(es) from ${f.name}.`);
+};
+
+$("img").onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  setStatus("Reading image…");
+  try {
+    const { matches } = await api("/parse-image", f);
+    matches.forEach((m) => addRow(m.player1, m.player2, m.result));
+    setStatus(matches.length ? `Found ${matches.length} match(es). Check them before computing.`
+                             : "No matches recognised. Lines should look like: Alice, Bob, 1", !matches.length);
+  } catch (err) { setStatus(err.message, true); }
+};
+
+$("add").onclick = () => addRow();
+$("clear").onclick = () => { tbody.innerHTML = ""; setStatus(""); };
+
+$("compute").onclick = async () => {
+  const lines = [...tbody.querySelectorAll("tr")].map((tr) => {
+    const p1 = tr.querySelector(".p1").value.trim();
+    const p2 = tr.querySelector(".p2").value.trim();
+    const q = (s) => `"${s.replace(/"/g, '""')}"`;
+    return p1 && p2 ? `${q(p1)},${q(p2)},${tr.querySelector(".res").value}` : null;
+  }).filter(Boolean);
+  if (!lines.length) { setStatus("Add at least one match with both player names.", true); return; }
+  $("compute").disabled = true;
+  try {
+    const data = await api("/compute", new File([lines.join("\n")], "matches.csv", { type: "text/csv" }));
+    renderBoard(data.leaderboard);
+    setStatus(`Processed ${data.matches_processed} match(es).`);
+  } catch (err) { setStatus(err.message, true); }
+  finally { $("compute").disabled = false; }
+};
+
+fetch("/leaderboard").then((r) => r.json()).then((d) => renderBoard(d.leaderboard)).catch(() => renderBoard([]));
+</script>
+</body>
+</html>
